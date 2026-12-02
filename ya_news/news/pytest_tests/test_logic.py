@@ -1,0 +1,87 @@
+from http import HTTPStatus
+
+from django.urls import reverse
+from pytest_django.asserts import assertFormError, assertRedirects
+
+from news.models import Comment
+
+
+def test_anonymous_cannot_create_comment(
+    client, detail_url, login_url, comment_data,
+):
+    expected_url = f'{login_url}?next={detail_url}'
+    initial_count = Comment.objects.count()
+
+    response = client.post(detail_url, data=comment_data)
+
+    assertRedirects(response, expected_url, fetch_redirect_response=False)
+    assert Comment.objects.count() == initial_count
+
+
+def test_authenticated_user_creates_comment(
+    author_client, author, news, detail_url, comment_data,
+):
+    expected_url = f'{detail_url}#comments'
+
+    response = author_client.post(detail_url, data=comment_data)
+
+    assertRedirects(response, expected_url, fetch_redirect_response=False)
+    assert Comment.objects.count() == 1
+    saved_comment = Comment.objects.get()
+    assert saved_comment.text == comment_data['text']
+    assert saved_comment.author == author
+    assert saved_comment.news == news
+
+
+def test_authenticated_user_cannot_create_comment_with_stop_word(
+    author_client, detail_url,
+):
+    data = {'text': 'Вот это редиска!'}
+    initial_count = Comment.objects.count()
+
+    response = author_client.post(detail_url, data=data)
+
+    assert response.status_code == HTTPStatus.OK
+    assertFormError(response.context['form'], 'text', 'Не ругайтесь!')
+    assert Comment.objects.count() == initial_count
+
+
+def test_author_can_edit_comment(
+    author_client, comment, detail_url, comment_data,
+):
+    url = reverse('news:edit', args=(comment.pk,))
+    expected_url = f'{detail_url}#comments'
+
+    response = author_client.post(url, data=comment_data)
+
+    assertRedirects(response, expected_url, fetch_redirect_response=False)
+    updated_comment = Comment.objects.get(pk=comment.pk)
+    assert updated_comment.text == comment_data['text']
+    assert updated_comment.author_id == comment.author_id
+    assert updated_comment.news_id == comment.news_id
+
+
+def test_author_can_delete_comment(author_client, comment, detail_url):
+    url = reverse('news:delete', args=(comment.pk,))
+    expected_url = f'{detail_url}#comments'
+
+    response = author_client.post(url)
+
+    assertRedirects(response, expected_url, fetch_redirect_response=False)
+    assert not Comment.objects.filter(pk=comment.pk).exists()
+
+
+def test_other_user_cannot_change_comment(
+    other_client, comment, comment_url, comment_data,
+):
+    initial_count = Comment.objects.count()
+
+    response = other_client.post(comment_url, data=comment_data)
+
+    assert response.status_code == HTTPStatus.NOT_FOUND
+    assert Comment.objects.count() == initial_count
+    saved_comment = Comment.objects.get(pk=comment.pk)
+    assert saved_comment.text == comment.text
+    assert saved_comment.author_id == comment.author_id
+    assert saved_comment.news_id == comment.news_id
+    assert saved_comment.created == comment.created
