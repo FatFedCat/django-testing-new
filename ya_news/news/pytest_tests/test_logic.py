@@ -1,5 +1,6 @@
 from http import HTTPStatus
 
+import pytest
 from django.urls import reverse
 from pytest_django.asserts import assertFormError, assertRedirects
 
@@ -18,16 +19,18 @@ def test_anonymous_cannot_create_comment(
     assert Comment.objects.count() == initial_count
 
 
+@pytest.mark.usefixtures('comment')
 def test_authenticated_user_creates_comment(
     author_client, author, news, detail_url, comment_data,
 ):
     expected_url = f'{detail_url}#comments'
+    existing_ids = set(Comment.objects.values_list('pk', flat=True))
 
     response = author_client.post(detail_url, data=comment_data)
 
     assertRedirects(response, expected_url, fetch_redirect_response=False)
-    assert Comment.objects.count() == 1
-    saved_comment = Comment.objects.get()
+    assert Comment.objects.count() == len(existing_ids) + 1
+    saved_comment = Comment.objects.exclude(pk__in=existing_ids).get()
     assert saved_comment.text == comment_data['text']
     assert saved_comment.author == author
     assert saved_comment.news == news
@@ -71,15 +74,31 @@ def test_author_can_delete_comment(author_client, comment, detail_url):
     assert not Comment.objects.filter(pk=comment.pk).exists()
 
 
-def test_other_user_cannot_change_comment(
-    other_client, comment, comment_url, comment_data,
+def test_other_user_cannot_edit_comment(
+    other_client, comment, comment_data,
 ):
+    url = reverse('news:edit', args=(comment.pk,))
     initial_count = Comment.objects.count()
 
-    response = other_client.post(comment_url, data=comment_data)
+    response = other_client.post(url, data=comment_data)
 
     assert response.status_code == HTTPStatus.NOT_FOUND
     assert Comment.objects.count() == initial_count
+    assert_comment_unchanged(comment)
+
+
+def test_other_user_cannot_delete_comment(other_client, comment):
+    url = reverse('news:delete', args=(comment.pk,))
+    initial_count = Comment.objects.count()
+
+    response = other_client.post(url)
+
+    assert response.status_code == HTTPStatus.NOT_FOUND
+    assert Comment.objects.count() == initial_count
+    assert_comment_unchanged(comment)
+
+
+def assert_comment_unchanged(comment):
     saved_comment = Comment.objects.get(pk=comment.pk)
     assert saved_comment.text == comment.text
     assert saved_comment.author_id == comment.author_id

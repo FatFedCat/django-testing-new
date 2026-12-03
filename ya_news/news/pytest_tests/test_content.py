@@ -1,10 +1,16 @@
+import pytest
+
 from news.forms import CommentForm
+
+
+pytestmark = pytest.mark.django_db
+EXPECTED_NEWS_LIMIT = 10
 
 
 def test_home_shows_ten_news_items(client, home_url, news_list):
     response = client.get(home_url)
 
-    assert len(response.context['object_list']) == 10
+    assert response.context['object_list'].count() == EXPECTED_NEWS_LIMIT
 
 
 def test_home_shows_newest_news_first(client, home_url, news_list):
@@ -13,7 +19,7 @@ def test_home_shows_newest_news_first(client, home_url, news_list):
     response = client.get(home_url)
 
     dates = [item.date for item in response.context['object_list']]
-    assert dates == expected_dates[:10]
+    assert dates == expected_dates[:EXPECTED_NEWS_LIMIT]
 
 
 def test_news_detail_shows_oldest_comments_first(client, detail_url, comments):
