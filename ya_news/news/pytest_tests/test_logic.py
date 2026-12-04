@@ -4,7 +4,11 @@ import pytest
 from django.urls import reverse
 from pytest_django.asserts import assertFormError, assertRedirects
 
+from news.forms import BAD_WORDS, WARNING
 from news.models import Comment
+
+
+pytestmark = pytest.mark.django_db
 
 
 def test_anonymous_cannot_create_comment(
@@ -36,16 +40,17 @@ def test_authenticated_user_creates_comment(
     assert saved_comment.news == news
 
 
+@pytest.mark.parametrize('bad_word', BAD_WORDS)
 def test_authenticated_user_cannot_create_comment_with_stop_word(
-    author_client, detail_url,
+    author_client, detail_url, bad_word,
 ):
-    data = {'text': 'Вот это редиска!'}
+    data = {'text': f'Вот это {bad_word}!'}
     initial_count = Comment.objects.count()
 
     response = author_client.post(detail_url, data=data)
 
     assert response.status_code == HTTPStatus.OK
-    assertFormError(response.context['form'], 'text', 'Не ругайтесь!')
+    assertFormError(response.context['form'], 'text', WARNING)
     assert Comment.objects.count() == initial_count
 
 
@@ -89,17 +94,16 @@ def test_other_user_cannot_edit_comment(
 
 def test_other_user_cannot_delete_comment(other_client, comment):
     url = reverse('news:delete', args=(comment.pk,))
-    initial_count = Comment.objects.count()
 
     response = other_client.post(url)
 
     assert response.status_code == HTTPStatus.NOT_FOUND
-    assert Comment.objects.count() == initial_count
     assert_comment_unchanged(comment)
 
 
 def assert_comment_unchanged(comment):
-    saved_comment = Comment.objects.get(pk=comment.pk)
+    saved_comment = Comment.objects.filter(pk=comment.pk).first()
+    assert saved_comment is not None
     assert saved_comment.text == comment.text
     assert saved_comment.author_id == comment.author_id
     assert saved_comment.news_id == comment.news_id
